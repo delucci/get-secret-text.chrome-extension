@@ -3,7 +3,8 @@ export interface SecretItem {
   id: string;
   label: string;
   encryptedValue: string; // Base64エンコード
-  iv: string; // Base64エンコード
+  iv: string; // Base64エンコード（PRFなし時は空文字）
+  encrypted: boolean; // PRFで暗号化されているか
   createdAt: number;
   updatedAt: number;
 }
@@ -17,6 +18,7 @@ export interface StoredCredential {
 /** アプリ設定 */
 export interface AppSettings {
   clipboardClearSeconds: number;
+  usePrf: boolean; // WebAuthn PRF暗号化を使用するか
 }
 
 /** ストレージ全体の型 */
@@ -28,4 +30,5 @@ export interface StorageData {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   clipboardClearSeconds: 30,
+  usePrf: false,
 };

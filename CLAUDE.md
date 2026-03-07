@@ -25,9 +25,11 @@ manifest.json
 
 ## Architecture Decisions
 - Manifest V3 を使用（Chrome Web Store の要件）
-- 秘密データは chrome.storage.local に暗号化して保存
-- 生体認証には WebAuthn API を使用し、PRF拡張でデータ暗号化キーを導出
-- ポップアップから1クリック+生体認証でクリップボードにコピー
+- WebAuthn PRF 暗号化はオプション（デフォルト: 無効）
+  - 有効時: PRF拡張でAES-GCMキーを導出し暗号化して保存
+  - 無効時: Base64エンコードのみ（端末のロック機能で保護する前提）
+- 各アイテムは `encrypted` フラグで暗号化状態を個別管理（PRF ON/OFF 混在対応）
+- ポップアップから1クリック（+PRF有効時は生体認証）でクリップボードにコピー
 
 ## Development
 - ビルド: `npm run build`
@@ -37,8 +39,8 @@ manifest.json
 
 ## Setup Flow
 - 初回インストール時にオプションページを自動で開く
-- オプションページでWebAuthn認証器を登録（セットアップ）
-- セットアップ完了後にデータの追加が可能になる
+- PRFはデフォルト無効のため、初回セットアップ不要（すぐにデータ追加可能）
+- PRFを有効にする場合はオプションページの Security セクションで切替 → WebAuthn認証器を登録
 
 ## Conventions
 - 言語: TypeScript strict mode

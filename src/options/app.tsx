@@ -4,7 +4,7 @@ import {
   registerCredential,
   authenticate,
 } from "@/lib/auth";
-import { deriveKey, encrypt } from "@/lib/crypto";
+import { deriveKey, encodePlain, encrypt } from "@/lib/crypto";
 import {
   addItem,
   deleteItem,
@@ -21,10 +21,8 @@ import {
 import type { AppSettings, SecretItem, StoredCredential } from "@/lib/types";
 import { DEFAULT_SETTINGS } from "@/lib/types";
 
-type View = "setup" | "main";
-
 export function App() {
-  const [view, setView] = useState<View | null>(null);
+  const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const [items, setItems] = useState<SecretItem[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [credential, setCredential] = useState<StoredCredential | null>(null);
@@ -39,17 +37,13 @@ export function App() {
   const [showAddForm, setShowAddForm] = useState(false);
 
   const reload = useCallback(async () => {
-    const done = await isSetupComplete();
-    if (!done) {
-      setView("setup");
-      return;
-    }
-    setView("main");
-    const [itemsData, settingsData, cred] = await Promise.all([
+    const [done, itemsData, settingsData, cred] = await Promise.all([
+      isSetupComplete(),
       getItems(),
       getSettings(),
       getCredential(),
     ]);
+    setSetupDone(done);
     setItems(itemsData);
     setSettings(settingsData);
     setCredential(cred);
@@ -59,33 +53,47 @@ export function App() {
     reload();
   }, [reload]);
 
-  const showSuccess = useCallback((msg: string) => {
+  const showSuccessMsg = useCallback((msg: string) => {
     setSuccess(msg);
     setError("");
     setTimeout(() => setSuccess(""), 3000);
   }, []);
 
-  /** セットアップ: WebAuthn認証器を登録 */
-  const handleSetup = useCallback(async () => {
-    setError("");
-    setLoading(true);
-    try {
-      const available = await isPlatformAuthenticatorAvailable();
-      if (!available) {
-        throw new Error(
-          "この端末では生体認証が利用できません。Touch IDまたはWindows Helloが必要です。",
-        );
+  /** PRF設定を切り替え */
+  const handleTogglePrf = useCallback(
+    async (enabled: boolean) => {
+      if (enabled && !credential) {
+        // PRFを有効にするにはセットアップが必要
+        setError("");
+        setLoading(true);
+        try {
+          const available = await isPlatformAuthenticatorAvailable();
+          if (!available) {
+            throw new Error(
+              "この端末では生体認証が利用できません。Touch IDまたはWindows Helloが必要です。",
+            );
+          }
+          const result = await registerCredential();
+          await saveCredential(result.credential);
+          const newSettings = { ...settings, usePrf: true };
+          await saveSettings(newSettings);
+          showSuccessMsg("生体認証を有効にしました");
+          await reload();
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "セットアップに失敗しました");
+        } finally {
+          setLoading(false);
+        }
+        return;
       }
-      const result = await registerCredential();
-      await saveCredential(result.credential);
-      showSuccess("セットアップが完了しました");
-      await reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "セットアップに失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  }, [reload, showSuccess]);
+
+      const newSettings = { ...settings, usePrf: enabled };
+      await saveSettings(newSettings);
+      setSettings(newSettings);
+      showSuccessMsg(enabled ? "生体認証を有効にしました" : "生体認証を無効にしました");
+    },
+    [settings, credential, reload, showSuccessMsg],
+  );
 
   /** アイテムを追加 */
   const handleAdd = useCallback(async () => {
@@ -96,16 +104,30 @@ export function App() {
     setError("");
     setLoading(true);
     try {
-      if (!credential) throw new Error("認証情報が見つかりません");
-      const prfOutput = await authenticate(credential);
-      const key = await deriveKey(prfOutput);
-      const { ciphertext, iv } = await encrypt(key, formValue);
+      let encryptedValue: string;
+      let iv: string;
+      let encrypted: boolean;
+
+      if (settings.usePrf) {
+        if (!credential) throw new Error("認証情報が見つかりません");
+        const prfOutput = await authenticate(credential);
+        const key = await deriveKey(prfOutput);
+        const result = await encrypt(key, formValue);
+        encryptedValue = result.ciphertext;
+        iv = result.iv;
+        encrypted = true;
+      } else {
+        encryptedValue = encodePlain(formValue);
+        iv = "";
+        encrypted = false;
+      }
 
       const item: SecretItem = {
         id: crypto.randomUUID(),
         label: formLabel.trim(),
-        encryptedValue: ciphertext,
+        encryptedValue,
         iv,
+        encrypted,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -113,14 +135,14 @@ export function App() {
       setFormLabel("");
       setFormValue("");
       setShowAddForm(false);
-      showSuccess("追加しました");
+      showSuccessMsg("追加しました");
       await reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : "追加に失敗しました");
     } finally {
       setLoading(false);
     }
-  }, [formLabel, formValue, credential, reload, showSuccess]);
+  }, [formLabel, formValue, settings, credential, reload, showSuccessMsg]);
 
   /** アイテムを編集 */
   const handleEdit = useCallback(
@@ -132,20 +154,34 @@ export function App() {
       setError("");
       setLoading(true);
       try {
-        if (!credential) throw new Error("認証情報が見つかりません");
-        const prfOutput = await authenticate(credential);
-        const key = await deriveKey(prfOutput);
-        const { ciphertext, iv } = await encrypt(key, formValue);
+        let encryptedValue: string;
+        let iv: string;
+        let encrypted: boolean;
+
+        if (settings.usePrf) {
+          if (!credential) throw new Error("認証情報が見つかりません");
+          const prfOutput = await authenticate(credential);
+          const key = await deriveKey(prfOutput);
+          const result = await encrypt(key, formValue);
+          encryptedValue = result.ciphertext;
+          iv = result.iv;
+          encrypted = true;
+        } else {
+          encryptedValue = encodePlain(formValue);
+          iv = "";
+          encrypted = false;
+        }
 
         await updateItem(id, {
           label: formLabel.trim(),
-          encryptedValue: ciphertext,
+          encryptedValue,
           iv,
+          encrypted,
         });
         setEditingId(null);
         setFormLabel("");
         setFormValue("");
-        showSuccess("更新しました");
+        showSuccessMsg("更新しました");
         await reload();
       } catch (e) {
         setError(e instanceof Error ? e.message : "更新に失敗しました");
@@ -153,7 +189,7 @@ export function App() {
         setLoading(false);
       }
     },
-    [formLabel, formValue, credential, reload, showSuccess],
+    [formLabel, formValue, settings, credential, reload, showSuccessMsg],
   );
 
   /** アイテムを削除 */
@@ -163,20 +199,20 @@ export function App() {
       setError("");
       try {
         await deleteItem(id);
-        showSuccess("削除しました");
+        showSuccessMsg("削除しました");
         await reload();
       } catch (e) {
         setError(e instanceof Error ? e.message : "削除に失敗しました");
       }
     },
-    [reload, showSuccess],
+    [reload, showSuccessMsg],
   );
 
   /** 編集モードを開始 */
   const startEdit = useCallback((item: SecretItem) => {
     setEditingId(item.id);
     setFormLabel(item.label);
-    setFormValue(""); // 秘密テキストは新しく入力する必要がある
+    setFormValue("");
     setShowAddForm(false);
     setError("");
   }, []);
@@ -190,15 +226,15 @@ export function App() {
     setError("");
   }, []);
 
-  /** 設定を保存 */
-  const handleSaveSettings = useCallback(
+  /** クリップボード設定を保存 */
+  const handleSaveClipboard = useCallback(
     async (seconds: number) => {
       const newSettings = { ...settings, clipboardClearSeconds: seconds };
       await saveSettings(newSettings);
       setSettings(newSettings);
-      showSuccess("設定を保存しました");
+      showSuccessMsg("設定を保存しました");
     },
-    [settings, showSuccess],
+    [settings, showSuccessMsg],
   );
 
   /** エクスポート */
@@ -212,11 +248,11 @@ export function App() {
       a.download = "get-secret-text-backup.json";
       a.click();
       URL.revokeObjectURL(url);
-      showSuccess("エクスポートしました");
+      showSuccessMsg("エクスポートしました");
     } catch (e) {
       setError(e instanceof Error ? e.message : "エクスポートに失敗しました");
     }
-  }, [showSuccess]);
+  }, [showSuccessMsg]);
 
   /** インポート */
   const handleImport = useCallback(async () => {
@@ -229,7 +265,7 @@ export function App() {
       try {
         const text = await file.text();
         await importData(text);
-        showSuccess("インポートしました");
+        showSuccessMsg("インポートしました");
         await reload();
       } catch (e) {
         setError(
@@ -238,44 +274,44 @@ export function App() {
       }
     };
     input.click();
-  }, [reload, showSuccess]);
+  }, [reload, showSuccessMsg]);
 
-  if (view === null) return null;
+  if (setupDone === null) return null;
 
-  // セットアップ画面
-  if (view === "setup") {
-    return (
-      <div class="container">
-        <h1>Get Secret Text</h1>
-        <div class="section setup-screen">
-          <h2>初回セットアップ</h2>
-          <p>
-            この拡張機能を使用するには、生体認証（Touch ID / Windows
-            Hello）のセットアップが必要です。
-          </p>
-          <p>
-            セットアップボタンを押すと、生体認証の登録が始まります。
-          </p>
-          <button
-            class="btn btn-primary"
-            onClick={handleSetup}
-            disabled={loading}
-          >
-            {loading ? "セットアップ中..." : "セットアップを開始"}
-          </button>
-          {error && <div class="error-msg">{error}</div>}
-        </div>
-      </div>
-    );
-  }
-
-  // メイン画面
   return (
     <div class="container">
       <h1>Get Secret Text - Settings</h1>
 
       {error && <div class="error-msg">{error}</div>}
       {success && <div class="success-msg">{success}</div>}
+
+      {/* 生体認証（PRF）設定 */}
+      <div class="section">
+        <h2>Security</h2>
+        <div class="setting-row">
+          <label class="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.usePrf}
+              onChange={(e) =>
+                handleTogglePrf((e.target as HTMLInputElement).checked)
+              }
+              disabled={loading}
+            />
+            <span>生体認証で暗号化 (WebAuthn PRF)</span>
+          </label>
+        </div>
+        <p class="setting-description">
+          {settings.usePrf
+            ? "データは生体認証で暗号化されます。コピー時に認証が必要です。"
+            : "データは暗号化されません。端末のロック機能でデータを保護してください。"}
+        </p>
+        {settings.usePrf && !credential && (
+          <p class="setting-description" style={{ color: "#d32f2f" }}>
+            生体認証のセットアップが必要です。チェックを入れ直してセットアップしてください。
+          </p>
+        )}
+      </div>
 
       {/* アイテム一覧 */}
       <div class="section">
@@ -321,7 +357,10 @@ export function App() {
             </div>
           ) : (
             <div class="item-row" key={item.id}>
-              <span class="item-label">{item.label}</span>
+              <span class="item-label">
+                {item.label}
+                {item.encrypted && <span class="badge-encrypted">PRF</span>}
+              </span>
               <div class="item-actions">
                 <button
                   class="btn btn-secondary"
@@ -393,7 +432,7 @@ export function App() {
         )}
       </div>
 
-      {/* 設定 */}
+      {/* クリップボード設定 */}
       <div class="section">
         <h2>Clipboard</h2>
         <div class="setting-row">
@@ -404,7 +443,7 @@ export function App() {
             max="300"
             value={settings.clipboardClearSeconds}
             onChange={(e) =>
-              handleSaveSettings(
+              handleSaveClipboard(
                 parseInt((e.target as HTMLInputElement).value, 10) || 30,
               )
             }

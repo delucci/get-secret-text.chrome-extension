@@ -199,3 +199,32 @@ h2 {
   color: #888;
   padding: 12px 0;
 }
+
+/* PRFバッジ */
+.badge-encrypted {
+  display: inline-block;
+  font-size: 11px;
+  background: #e8eaf6;
+  color: #4b55af;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-left: 8px;
+  font-weight: 600;
+}
+
+/* トグルラベル */
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+/* 設定の説明文 */
+.setting-description {
+  font-size: 13px;
+  color: #666;
+  margin-top: 8px;
+  line-height: 1.5;
+}

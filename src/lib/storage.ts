@@ -35,8 +35,10 @@ export async function getCredential(): Promise<StoredCredential | null> {
   return data.credential;
 }
 
-/** セットアップ済みかどうかを確認 */
+/** セットアップ済みかどうかを確認（PRF OFF なら常にtrue） */
 export async function isSetupComplete(): Promise<boolean> {
+  const settings = await getSettings();
+  if (!settings.usePrf) return true;
   const credential = await getCredential();
   return credential !== null;
 }
@@ -57,7 +59,7 @@ export async function addItem(item: SecretItem): Promise<void> {
 /** アイテムを更新 */
 export async function updateItem(
   id: string,
-  updates: Partial<Pick<SecretItem, "label" | "encryptedValue" | "iv">>,
+  updates: Partial<Pick<SecretItem, "label" | "encryptedValue" | "iv" | "encrypted">>,
 ): Promise<void> {
   const items = await getItems();
   const index = items.findIndex((item) => item.id === id);

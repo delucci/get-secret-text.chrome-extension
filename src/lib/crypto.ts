@@ -70,3 +70,13 @@ export async function decrypt(
   );
   return new TextDecoder().decode(decrypted);
 }
+
+/** PRFなし: 平文をBase64エンコードして保存 */
+export function encodePlain(plaintext: string): string {
+  return toBase64(new TextEncoder().encode(plaintext).buffer);
+}
+
+/** PRFなし: Base64デコードして平文を復元 */
+export function decodePlain(encoded: string): string {
+  return new TextDecoder().decode(fromBase64(encoded));
+}

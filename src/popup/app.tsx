@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { authenticate } from "@/lib/auth";
-import { decrypt, deriveKey } from "@/lib/crypto";
+import { decodePlain, decrypt, deriveKey } from "@/lib/crypto";
 import { getCredential, getItems, getSettings, isSetupComplete } from "@/lib/storage";
 import type { SecretItem } from "@/lib/types";
 
@@ -31,15 +31,20 @@ export function App() {
     setError("");
     setCopyingId(item.id);
     try {
-      const credential = await getCredential();
-      if (!credential) throw new Error("認証情報が見つかりません");
+      let plaintext: string;
 
-      // 生体認証してPRF出力を取得
-      const prfOutput = await authenticate(credential);
-      const key = await deriveKey(prfOutput);
+      if (item.encrypted) {
+        // PRF暗号化されたアイテム: 生体認証が必要
+        const credential = await getCredential();
+        if (!credential) throw new Error("認証情報が見つかりません");
+        const prfOutput = await authenticate(credential);
+        const key = await deriveKey(prfOutput);
+        plaintext = await decrypt(key, item.encryptedValue, item.iv);
+      } else {
+        // 非暗号化アイテム: Base64デコードのみ
+        plaintext = decodePlain(item.encryptedValue);
+      }
 
-      // 復号してクリップボードにコピー
-      const plaintext = await decrypt(key, item.encryptedValue, item.iv);
       await navigator.clipboard.writeText(plaintext);
 
       // クリップボード自動クリアをスケジュール
@@ -80,7 +85,7 @@ export function App() {
   // ロード中
   if (setupDone === null) return null;
 
-  // 未セットアップ
+  // 未セットアップ（PRF ON かつ未登録の場合のみ）
   if (!setupDone) {
     return (
       <div>
@@ -88,7 +93,7 @@ export function App() {
           <h1>Get Secret Text</h1>
         </div>
         <div class="setup-required">
-          <p>初回セットアップが必要です</p>
+          <p>生体認証のセットアップが必要です</p>
           <a onClick={openOptions}>セットアップを開始</a>
         </div>
       </div>
